@@ -1,0 +1,75 @@
+services:
+  # ---------- Banco de dados ----------
+  db:
+    image: postgres:16-alpine
+    container_name: ms-db
+    environment:
+      POSTGRES_USER: admin
+      POSTGRES_PASSWORD: admin123
+    volumes:
+      # Persiste os dados mesmo se o container for recriado
+      - pgdata:/var/lib/postgresql/data
+      # Roda o init.sql na primeira vez que o banco sobe
+      - ./database/init.sql:/docker-entrypoint-initdb.d/init.sql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U admin"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+    networks:
+      - backend
+
+  # ---------- Microsserviço de usuários (Node.js) ----------
+  users-service:
+    build: ./users-service
+    container_name: ms-users
+    environment:
+      DB_HOST: db
+      DB_USER: admin
+      DB_PASSWORD: admin123
+      DB_NAME: usersdb
+    depends_on:
+      db:
+        condition: service_healthy   # só sobe depois que o banco está pronto
+    networks:
+      - backend
+    restart: unless-stopped
+
+  # ---------- Microsserviço de produtos (Python) ----------
+  products-service:
+    build: ./products-service
+    container_name: ms-products
+    environment:
+      DB_HOST: db
+      DB_USER: admin
+      DB_PASSWORD: admin123
+      DB_NAME: productsdb
+    depends_on:
+      db:
+        condition: service_healthy
+    networks:
+      - backend
+    restart: unless-stopped
+
+  # ---------- Gateway (nginx) ----------
+  gateway:
+    image: nginx:alpine
+    container_name: ms-gateway
+    ports:
+      - "8080:80"          # única porta exposta para o mundo externo
+    volumes:
+      - ./gateway/nginx.conf:/etc/nginx/nginx.conf:ro
+    depends_on:
+      - users-service
+      - products-service
+    networks:
+      - backend
+
+# Rede isolada: os serviços conversam entre si pelo nome, sem expor portas.
+networks:
+  backend:
+    driver: bridge
+
+# Volume nomeado para persistir os dados do Postgres
+volumes:
+  pgdata:
